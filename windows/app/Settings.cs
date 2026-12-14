@@ -70,7 +70,8 @@ namespace StalwartControl
         public static string DdnsLastResult { get => GetString("DdnsLastResult"); set => Set("DdnsLastResult", value); }
         public static string DdnsLastUpdate { get => GetString("DdnsLastUpdate"); set => Set("DdnsLastUpdate", value); }
 
-        public static string AdminUrl => $"http://{LocalHost}:{AdminPort}/admin";
+        // No port in the address: LocalProxy forwards mail.local:80 to the admin port.
+        public static string AdminUrl => $"http://{LocalHost}/admin";
         public static string ConfigFile => System.IO.Path.Combine(DataDir, "etc", "config.json");
     }
 }

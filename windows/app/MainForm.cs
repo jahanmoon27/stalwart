@@ -218,7 +218,12 @@ namespace StalwartControl
                     Work("settings", () => { Hosts.Apply(name); return "Admin address is now " + Settings.AdminUrl; });
                     return;
                 case "adminPort":
-                    if (int.TryParse(value?.ToString(), out var port) && port > 0 && port < 65536) Settings.AdminPort = port;
+                    if (int.TryParse(value?.ToString(), out var port) && port > 0 && port < 65536 && port != 80)
+                    {
+                        Settings.AdminPort = port;
+                        Work("settings", () => { LocalProxy.Apply(); return "Admin address now forwards to port " + port; });
+                        return;
+                    }
                     break;
             }
             SendState();

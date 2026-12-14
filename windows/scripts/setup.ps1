@@ -15,6 +15,18 @@ $FirewallRule = 'Stalwart Mail Server'
 $HostsTag = '# StalwartWin'
 $TaskPath = '\Stalwart\'
 $HostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+# mail.local -> 127.0.0.2 (this laptop only); 127.0.0.2:80 is forwarded to the admin
+# port so the address needs no port number, without touching anything on 127.0.0.1:80.
+$ProxyAddress = '127.0.0.2'
+
+function Set-LocalProxy([int]$adminPort) {
+    sc.exe config iphlpsvc start= auto | Out-Null
+    Start-Service iphlpsvc -ErrorAction SilentlyContinue
+    netsh interface portproxy delete v4tov4 listenaddress=$ProxyAddress listenport=80 2>$null | Out-Null
+    if ($adminPort -gt 0) {
+        netsh interface portproxy add v4tov4 listenaddress=$ProxyAddress listenport=80 connectaddress=127.0.0.1 connectport=$adminPort | Out-Null
+    }
+}
 
 function Write-ServiceXml([string]$installDir, [string]$dataDir, [string]$priority = 'normal', [string]$startMode = 'Automatic') {
     $exe = Join-Path $installDir 'bin\stalwart.exe'
@@ -47,7 +59,7 @@ function Write-ServiceXml([string]$installDir, [string]$dataDir, [string]$priori
 
 function Set-HostsEntry([string]$name) {
     $lines = @(Get-Content $HostsFile -ErrorAction SilentlyContinue | Where-Object { $_ -notlike "*$HostsTag*" })
-    if ($name) { $lines += "127.0.0.1`t$name`t$HostsTag" }
+    if ($name) { $lines += "$ProxyAddress`t$name`t$HostsTag" }
     Set-Content -Path $HostsFile -Value $lines -Encoding ASCII
 }
 
@@ -77,6 +89,9 @@ if ($Mode -eq 'Install') {
     # http://mail.local on this laptop only
     $hostName = if ($reg.LocalHost) { $reg.LocalHost } else { 'mail.local' }
     Set-HostsEntry $hostName
+    $adminPort = if ($reg.AdminPort) { [int]$reg.AdminPort } else { 8080 }
+    Set-LocalProxy $adminPort
+    Set-ItemProperty -Path $RegPath -Name LocalProxy -Value 1 -Type DWord
 
     # Stalwart Control: elevated without a UAC prompt, via scheduled tasks
     $appExe = Join-Path $InstallDir 'StalwartControl.exe'
@@ -101,6 +116,7 @@ else {
     }
     Remove-NetFirewallRule -DisplayName $FirewallRule -ErrorAction SilentlyContinue
     Set-HostsEntry $null
+    Set-LocalProxy 0
     foreach ($t in 'Control', 'ControlAtLogon', 'Backup') {
         Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue
     }

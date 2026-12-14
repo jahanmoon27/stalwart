@@ -66,6 +66,13 @@ namespace StalwartControl
                         try { Backup.ApplySchedule(); } catch { }
                         Settings.Set("Initialized", 1);
                     }
+                    // Port-free admin address (mail.local -> 127.0.0.2:80 -> admin port).
+                    if (Settings.GetInt("LocalProxy", 0) < 1)
+                    {
+                        LocalProxy.Apply();
+                        Hosts.Apply(Settings.LocalHost);
+                        Settings.Set("LocalProxy", 1);
+                    }
                     // "Run in background" off: the server runs only while this app is open.
                     if (!Settings.RunInBackground) Server.Start();
                     else if (Settings.EfficientMode) Server.ApplyPriority();

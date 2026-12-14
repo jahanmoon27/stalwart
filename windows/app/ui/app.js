@@ -207,7 +207,7 @@ if (host) {
 } else {
   // Opened outside the app (design preview): show sample data.
   renderState({
-    status: 'running', version: '1.2.4', adminUrl: 'http://mail.local:8080/admin',
+    status: 'running', version: '1.2.4', adminUrl: 'http://mail.local/admin',
     dataDir: 'C:\\ProgramData\\Stalwart\\data', dbDir: 'C:\\ProgramData\\Stalwart\\data\\db',
     backupDir: 'D:\\Backups\\Stalwart', bootstrap: null, onBattery: false,
     settings: { runInBackground: true, startWithWindows: true, showTray: true, efficient: false, keepAwake: true,

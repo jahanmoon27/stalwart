@@ -59,6 +59,26 @@ namespace StalwartControl
             System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline;
     }
 
+    /// <summary>
+    /// Lets the admin page open without a port number: mail.local resolves to 127.0.0.2
+    /// (loopback, this laptop only) and Windows forwards 127.0.0.2:80 to Stalwart's admin port.
+    /// 127.0.0.2 avoids clashing with other local web servers on 127.0.0.1:80.
+    /// </summary>
+    internal static class LocalProxy
+    {
+        public const string Address = "127.0.0.2";
+
+        public static void Apply()
+        {
+            Shell.Run("sc.exe", "config iphlpsvc start= auto");
+            Shell.Run("sc.exe", "start iphlpsvc");
+            Shell.Run("netsh.exe", $"interface portproxy delete v4tov4 listenaddress={Address} listenport=80");
+            int code = Shell.Run("netsh.exe",
+                $"interface portproxy add v4tov4 listenaddress={Address} listenport=80 connectaddress=127.0.0.1 connectport={Settings.AdminPort}", out var output);
+            if (code != 0) throw new Exception("Could not set up the port-free admin address: " + output.Trim());
+        }
+    }
+
     /// <summary>Hosts-file entry that makes http://mail.local (or mail.localhost) open this laptop.</summary>
     internal static class Hosts
     {
@@ -69,7 +89,7 @@ namespace StalwartControl
         {
             var lines = File.Exists(HostsFile) ? File.ReadAllLines(HostsFile).Where(l => !l.Contains(Tag)).ToList() : new System.Collections.Generic.List<string>();
             // Browsers resolve *.localhost themselves, but other apps need the hosts entry too.
-            if (!string.IsNullOrEmpty(name)) lines.Add($"127.0.0.1\t{name}\t{Tag}");
+            if (!string.IsNullOrEmpty(name)) lines.Add($"{LocalProxy.Address}\t{name}\t{Tag}");
             File.WriteAllLines(HostsFile, lines, Encoding.ASCII);
             Shell.Run("ipconfig.exe", "/flushdns");
         }
