@@ -19,7 +19,6 @@ namespace StalwartControl
         private readonly TrayContext _tray;
         private readonly WebView2 _web;
         private readonly Timer _stats = new Timer { Interval = 2000 };
-        private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
         private int _statTicks;
 
         public MainForm(TrayContext tray)
@@ -69,13 +68,26 @@ namespace StalwartControl
 
         // ------------------------------------------------------------------ messaging
 
+        /// <summary>Thread-safe: WebView2 may only be touched on the UI thread.</summary>
         private void Post(object payload)
         {
-            if (IsDisposed || _web.CoreWebView2 == null) return;
-            var json = _json.Serialize(payload);
-            if (InvokeRequired) BeginInvoke((Action)(() => { if (!IsDisposed) _web.CoreWebView2?.PostWebMessageAsJson(json); }));
-            else _web.CoreWebView2.PostWebMessageAsJson(json);
+            if (IsDisposed || !IsHandleCreated) return;
+            var json = new JavaScriptSerializer().Serialize(payload);
+            if (InvokeRequired)
+            {
+                try { BeginInvoke((Action)(() => PostOnUi(json))); } catch (InvalidOperationException) { }
+            }
+            else PostOnUi(json);
         }
+
+        private void PostOnUi(string json)
+        {
+            if (IsDisposed) return;
+            try { _web.CoreWebView2?.PostWebMessageAsJson(json); } catch { }
+        }
+
+        /// <summary>Opens dialogs after the WebView2 event returns (modal dialogs inside its events can hang).</summary>
+        private void Later(Action a) => BeginInvoke(a);
 
         private void Toast(string text, string kind = "ok") => Post(new { type = "toast", text, kind });
 
@@ -96,7 +108,7 @@ namespace StalwartControl
         private void OnMessage(string raw)
         {
             Dictionary<string, object> m;
-            try { m = _json.Deserialize<Dictionary<string, object>>(raw); } catch { return; }
+            try { m = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(raw); } catch { return; }
             string Str(string k) => m.TryGetValue(k, out var v) && v != null ? v.ToString() : "";
 
             switch (Str("cmd"))
@@ -126,14 +138,19 @@ namespace StalwartControl
                     Work("backup", () => "Backup saved: " + Path.GetFileName(Backup.RunNow()));
                     break;
                 case "restore":
-                    RestoreBackup(Str("path"));
+                    var zip = Str("path");
+                    Later(() => RestoreBackup(zip));
                     break;
                 case "restoreFile":
-                    using (var dlg = new OpenFileDialog { Filter = "Stalwart backup (*.zip)|*.zip", InitialDirectory = Settings.BackupDir })
-                        if (dlg.ShowDialog(this) == DialogResult.OK) RestoreBackup(dlg.FileName);
+                    Later(() =>
+                    {
+                        using (var dlg = new OpenFileDialog { Filter = "Stalwart backup (*.zip)|*.zip", InitialDirectory = Settings.BackupDir })
+                            if (dlg.ShowDialog(this) == DialogResult.OK) RestoreBackup(dlg.FileName);
+                    });
                     break;
                 case "changeFolder":
-                    ChangeFolder(Str("which"));
+                    var which = Str("which");
+                    Later(() => ChangeFolder(which));
                     break;
                 case "ddnsSave":
                     Settings.DdnsHost = Str("host").Trim();

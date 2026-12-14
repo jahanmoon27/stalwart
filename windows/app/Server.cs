@@ -105,15 +105,16 @@ namespace StalwartControl
 
         public static Process FindProcess()
         {
+            Process fallback = null;
             foreach (var p in Process.GetProcessesByName("stalwart"))
             {
                 try
                 {
                     if (string.Equals(p.MainModule?.FileName, StalwartExe, StringComparison.OrdinalIgnoreCase)) return p;
                 }
-                catch { }
+                catch { fallback = fallback ?? p; } // path unreadable: still the only stalwart.exe we know
             }
-            return null;
+            return fallback;
         }
 
         /// <summary>CPU % (of the whole machine), RAM MB and uptime seconds of stalwart.exe.</summary>

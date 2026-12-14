@@ -43,6 +43,9 @@ namespace StalwartControl
                     return;
                 }
 
+                // The server runs as SYSTEM; reading its CPU/RAM and setting its
+                // priority needs the debug privilege that elevated admins hold.
+                try { Process.EnterDebugMode(); } catch { }
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
