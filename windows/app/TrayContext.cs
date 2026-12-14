@@ -74,7 +74,8 @@ namespace StalwartControl
                         Settings.Set("LocalProxy", 1);
                     }
                     // "Run in background" off: the server runs only while this app is open.
-                    if (!Settings.RunInBackground) Server.Start();
+                    // Start the server unless the user switched it off on purpose.
+                    if (Settings.GetBool("ServerOn", true) && !Server.IsRunning) Server.Start();
                     else if (Settings.EfficientMode) Server.ApplyPriority();
                     if (Settings.DdnsEnabled) Ddns.Update();
                 }
@@ -127,6 +128,7 @@ namespace StalwartControl
             {
                 try
                 {
+                    Settings.Set("ServerOn", on);
                     if (on) Server.Start(); else Server.Stop();
                     Notify("Stalwart", on ? "Server started." : "Server stopped.");
                 }

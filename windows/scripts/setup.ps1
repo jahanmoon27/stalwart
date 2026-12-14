@@ -20,11 +20,22 @@ $HostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
 $ProxyAddress = '127.0.0.2'
 
 function Set-LocalProxy([int]$adminPort) {
-    sc.exe config iphlpsvc start= auto | Out-Null
+    # Native tools run through cmd so their error text can never abort this script.
+    cmd /c "sc.exe config iphlpsvc start= auto >nul 2>&1"
     Start-Service iphlpsvc -ErrorAction SilentlyContinue
-    netsh interface portproxy delete v4tov4 listenaddress=$ProxyAddress listenport=80 2>$null | Out-Null
+    cmd /c "netsh interface portproxy delete v4tov4 listenaddress=$ProxyAddress listenport=80 >nul 2>&1"
     if ($adminPort -gt 0) {
-        netsh interface portproxy add v4tov4 listenaddress=$ProxyAddress listenport=80 connectaddress=127.0.0.1 connectport=$adminPort | Out-Null
+        cmd /c "netsh interface portproxy add v4tov4 listenaddress=$ProxyAddress listenport=80 connectaddress=127.0.0.1 connectport=$adminPort >nul 2>&1"
+    }
+}
+
+# Runs a setup step; a failure is logged but never stops the rest of setup.
+function Invoke-Step([string]$name, [scriptblock]$step) {
+    try { & $step }
+    catch {
+        $msg = "$(Get-Date -Format s) setup step '$name' failed: $($_.Exception.Message)"
+        Write-Warning $msg
+        if ($DataDir) { Add-Content -Path (Join-Path $DataDir 'logs\setup.log') -Value $msg -ErrorAction SilentlyContinue }
     }
 }
 
@@ -81,31 +92,41 @@ if ($Mode -eq 'Install') {
     & $svcExe install
     if ($LASTEXITCODE -ne 0) { throw "Service install failed ($LASTEXITCODE)" }
 
-    # Firewall: mail ports only. The admin page (8080) stays local to this laptop.
-    Remove-NetFirewallRule -DisplayName $FirewallRule -ErrorAction SilentlyContinue
-    New-NetFirewallRule -DisplayName $FirewallRule -Direction Inbound -Protocol TCP `
-        -LocalPort 25, 465, 587, 993, 443 -Action Allow -Program (Join-Path $InstallDir 'bin\stalwart.exe') | Out-Null
+    try {
+        Invoke-Step 'firewall' {
+            # Mail ports only. The admin page (8080) stays local to this laptop.
+            Remove-NetFirewallRule -DisplayName $FirewallRule -ErrorAction SilentlyContinue
+            New-NetFirewallRule -DisplayName $FirewallRule -Direction Inbound -Protocol TCP `
+                -LocalPort 25, 465, 587, 993, 443 -Action Allow -Program (Join-Path $InstallDir 'bin\stalwart.exe') | Out-Null
+        }
 
-    # http://mail.local on this laptop only
-    $hostName = if ($reg.LocalHost) { $reg.LocalHost } else { 'mail.local' }
-    Set-HostsEntry $hostName
-    $adminPort = if ($reg.AdminPort) { [int]$reg.AdminPort } else { 8080 }
-    Set-LocalProxy $adminPort
-    Set-ItemProperty -Path $RegPath -Name LocalProxy -Value 1 -Type DWord
+        Invoke-Step 'local address' {
+            # http://mail.local on this laptop only, without a port number
+            $hostName = if ($reg.LocalHost) { $reg.LocalHost } else { 'mail.local' }
+            Set-HostsEntry $hostName
+            $adminPort = if ($reg.AdminPort) { [int]$reg.AdminPort } else { 8080 }
+            Set-LocalProxy $adminPort
+            Set-ItemProperty -Path $RegPath -Name LocalProxy -Value 1 -Type DWord
+        }
 
-    # Stalwart Control: elevated without a UAC prompt, via scheduled tasks
-    $appExe = Join-Path $InstallDir 'StalwartControl.exe'
-    $user = "$env:USERDOMAIN\$env:USERNAME"
-    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
-    $settings = New-ScheduledTaskSettingsSet -MultipleInstances Parallel -ExecutionTimeLimit ([TimeSpan]::Zero) `
-        -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 5
-    Register-ScheduledTask -TaskPath $TaskPath -TaskName 'Control' -Force -Principal $principal -Settings $settings `
-        -Action (New-ScheduledTaskAction -Execute $appExe -Argument '--show') | Out-Null
-    Register-ScheduledTask -TaskPath $TaskPath -TaskName 'ControlAtLogon' -Force -Principal $principal -Settings $settings `
-        -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $user) `
-        -Action (New-ScheduledTaskAction -Execute $appExe -Argument '--tray') | Out-Null
-
-    Start-Service -Name $ServiceName
+        Invoke-Step 'startup tasks' {
+            # Stalwart Control: elevated without a UAC prompt, via scheduled tasks
+            $appExe = Join-Path $InstallDir 'StalwartControl.exe'
+            $user = "$env:USERDOMAIN\$env:USERNAME"
+            $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+            $settings = New-ScheduledTaskSettingsSet -MultipleInstances Parallel -ExecutionTimeLimit ([TimeSpan]::Zero) `
+                -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 5
+            Register-ScheduledTask -TaskPath $TaskPath -TaskName 'Control' -Force -Principal $principal -Settings $settings `
+                -Action (New-ScheduledTaskAction -Execute $appExe -Argument '--show') | Out-Null
+            Register-ScheduledTask -TaskPath $TaskPath -TaskName 'ControlAtLogon' -Force -Principal $principal -Settings $settings `
+                -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $user) `
+                -Action (New-ScheduledTaskAction -Execute $appExe -Argument '--tray') | Out-Null
+        }
+    }
+    finally {
+        # Always start the mail server, whatever happened above.
+        Start-Service -Name $ServiceName
+    }
 }
 else {
     Get-Process StalwartControl -ErrorAction SilentlyContinue | Stop-Process -Force

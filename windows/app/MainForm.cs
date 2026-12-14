@@ -173,6 +173,7 @@ namespace StalwartControl
             switch (key)
             {
                 case "server":
+                    Settings.Set("ServerOn", on);
                     Work("server", () => { if (on) Server.Start(); else Server.Stop(); return on ? "Server started." : "Server stopped."; });
                     return;
                 case "runInBackground":
