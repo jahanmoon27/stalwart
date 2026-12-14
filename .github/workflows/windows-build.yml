@@ -13,6 +13,10 @@ on:
         description: "Publish as a GitHub Release"
         type: boolean
         default: true
+      reuse_server:
+        description: "App-only fix: reuse stalwart.exe from this tag's earlier release (skips the 1-hour Rust build)"
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       stalwart_tag:
@@ -59,7 +63,18 @@ jobs:
           ref: ${{ steps.tag.outputs.tag }}
           path: src
 
+      - name: Reuse stalwart.exe from earlier release
+        if: inputs.reuse_server
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "win-${{ steps.tag.outputs.tag }}" -R "${{ github.repository }}" -p stalwart-server.zip -D reuse
+          mkdir -p src/target/x86_64-pc-windows-msvc/release
+          7z e reuse/stalwart-server.zip -osrc/target/x86_64-pc-windows-msvc/release stalwart.exe -y
+
       - name: Build stalwart.exe
+        if: ${{ !inputs.reuse_server }}
         working-directory: src
         shell: bash
         run: |
@@ -98,6 +113,8 @@ jobs:
           & $iscc /Qp "/DAppVersion=${{ steps.tag.outputs.version }}" "/DStageDir=$PWD\stage" "/DOutDir=$PWD\dist" pkg/windows/installer/StalwartSetup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-FileHash dist/StalwartSetup.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  StalwartSetup.exe" } | Set-Content dist/StalwartSetup.exe.sha256
+          # Keep the server binary so app-only fixes can skip the Rust build.
+          7z a -tzip dist/stalwart-server.zip ./stage/bin/stalwart.exe | Out-Null
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -113,7 +130,7 @@ jobs:
         run: |
           REL="win-${{ steps.tag.outputs.tag }}"
           gh release delete "$REL" -R "${{ github.repository }}" -y --cleanup-tag 2>/dev/null || true
-          gh release create "$REL" dist/StalwartSetup.exe dist/StalwartSetup.exe.sha256 \
+          gh release create "$REL" dist/StalwartSetup.exe dist/StalwartSetup.exe.sha256 dist/stalwart-server.zip \
             -R "${{ github.repository }}" --target "${{ github.sha }}" \
             --title "Stalwart ${{ steps.tag.outputs.tag }} for Windows" \
             --notes "Unofficial Windows installer built from the official Stalwart ${{ steps.tag.outputs.tag }} source (https://github.com/stalwartlabs/stalwart/releases/tag/${{ steps.tag.outputs.tag }}). Includes the Stalwart Control tray app. The installer is not code-signed, so Windows SmartScreen may warn: choose More info, then Run anyway."

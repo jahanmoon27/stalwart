@@ -150,17 +150,30 @@ namespace StalwartControl
             {
                 var logs = Path.Combine(Settings.DataDir, "logs");
                 if (!Directory.Exists(logs)) return null;
+                // Stalwart prints a framed block on each bootstrap start; only the newest is valid:
+                //   🔑 Stalwart bootstrap mode - temporary administrator account
+                //      username: admin
+                //      password: <16 characters>
                 string found = null;
-                foreach (var f in new DirectoryInfo(logs).GetFiles("*.log").OrderBy(f => f.LastWriteTimeUtc))
+                var ansi = new Regex(@"\x1b\[[0-9;]*m");
+                foreach (var f in new DirectoryInfo(logs).GetFiles("*.err.log").Concat(new DirectoryInfo(logs).GetFiles("*.out.log"))
+                             .OrderBy(f => f.LastWriteTimeUtc))
                 {
-                    string text;
+                    string[] lines;
                     using (var fs = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                    using (var sr = new StreamReader(fs)) text = sr.ReadToEnd();
-                    int i = text.LastIndexOf("bootstrap mode", StringComparison.OrdinalIgnoreCase);
-                    if (i < 0) continue;
-                    int start = text.LastIndexOf('\n', i) + 1;
-                    var lines = text.Substring(start).Split('\n').Take(10).Select(l => l.TrimEnd('\r')).ToArray();
-                    found = string.Join("\n", lines).Trim();
+                    using (var sr = new StreamReader(fs, System.Text.Encoding.UTF8))
+                        lines = sr.ReadToEnd().Split('\n').Select(l => ansi.Replace(l, "").TrimEnd('\r')).ToArray();
+
+                    int head = Array.FindLastIndex(lines, l => l.IndexOf("temporary administrator account", StringComparison.OrdinalIgnoreCase) >= 0);
+                    if (head < 0) continue;
+                    string user = null, pass = null;
+                    foreach (var l in lines.Skip(head + 1).Take(8))
+                    {
+                        var t = l.Trim();
+                        if (t.StartsWith("username:", StringComparison.OrdinalIgnoreCase)) user = t.Substring(9).Trim();
+                        else if (t.StartsWith("password:", StringComparison.OrdinalIgnoreCase)) pass = t.Substring(9).Trim();
+                    }
+                    if (user != null && pass != null) found = $"username: {user}\npassword: {pass}";
                 }
                 // Once setup has written the config file, bootstrap mode is over.
                 return File.Exists(Settings.ConfigFile) ? null : found;
