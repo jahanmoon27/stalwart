@@ -1,0 +1,60 @@
+# Once a month: sync this fork with stalwartlabs/stalwart, find the latest
+# Stalwart release and, if it has not been packaged yet, build StalwartSetup.exe.
+name: Windows / Monthly sync
+
+on:
+  schedule:
+    - cron: "0 4 1 * *" # 04:00 UTC on the 1st of every month
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even if this release was already packaged"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    name: Sync fork and check for a new release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.latest.outputs.tag }}
+      build: ${{ steps.latest.outputs.build }}
+    steps:
+      - name: Sync fork with upstream
+        # Uses SYNC_TOKEN (a personal token with repo + workflow scopes) when
+        # present; the default token cannot merge upstream workflow changes.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+        run: |
+          gh api -X POST "repos/${{ github.repository }}/merge-upstream" -f branch=main \
+            || echo "::warning::Upstream sync failed. Add a SYNC_TOKEN secret, or use 'Sync fork' on GitHub."
+
+      - name: Find latest Stalwart release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh api repos/stalwartlabs/stalwart/releases/latest --jq .tag_name)
+          echo "Latest upstream release: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if gh release view "win-$TAG" -R "${{ github.repository }}" >/dev/null 2>&1 && [ "${{ inputs.force }}" != "true" ]; then
+            echo "win-$TAG already exists; nothing to build."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build installer
+    needs: sync
+    if: needs.sync.outputs.build == 'true'
+    uses: ./.github/workflows/windows-build.yml
+    with:
+      stalwart_tag: ${{ needs.sync.outputs.tag }}
+      publish: true
+    permissions:
+      contents: write

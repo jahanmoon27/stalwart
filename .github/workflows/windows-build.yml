@@ -1,0 +1,119 @@
+# Builds stalwart.exe from an official Stalwart release tag, builds the
+# Stalwart Control tray app, and packages both into one StalwartSetup.exe.
+name: Windows / Build installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      stalwart_tag:
+        description: "Stalwart release tag to build (empty = latest)"
+        type: string
+        default: ""
+      publish:
+        description: "Publish as a GitHub Release"
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      stalwart_tag:
+        type: string
+        default: ""
+      publish:
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build StalwartSetup.exe
+    runs-on: windows-2025
+    timeout-minutes: 240
+    env:
+      WINSW_URL: https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW.NET461.exe
+      VCREDIST_URL: https://aka.ms/vs/17/release/vc_redist.x64.exe
+    steps:
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.stalwart_tag }}"
+          if [ -z "$TAG" ]; then TAG=$(gh api repos/stalwartlabs/stalwart/releases/latest --jq .tag_name); fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "Building Stalwart $TAG"
+
+      - name: Checkout Windows package files
+        uses: actions/checkout@v4
+        with:
+          path: pkg
+          sparse-checkout: windows
+
+      - name: Checkout Stalwart source (${{ steps.tag.outputs.tag }})
+        uses: actions/checkout@v4
+        with:
+          repository: stalwartlabs/stalwart
+          ref: ${{ steps.tag.outputs.tag }}
+          path: src
+
+      - name: Build stalwart.exe
+        working-directory: src
+        shell: bash
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          cargo build --release --target x86_64-pc-windows-msvc -p stalwart
+
+      - name: Make app icon from the Stalwart logo
+        shell: pwsh
+        run: |
+          magick -background none -density 600 pkg/windows/assets/logo-mark.svg `
+            -resize 256x256 -gravity center -extent 256x256 `
+            -define icon:auto-resize=256,64,48,40,32,24,20,16 pkg/windows/app/app.ico
+
+      - name: Build Stalwart Control
+        shell: pwsh
+        run: dotnet publish pkg/windows/app/StalwartControl.csproj -c Release -o stage/app
+
+      - name: Stage installer files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force stage/bin, stage/service, stage/redist | Out-Null
+          Copy-Item src/target/x86_64-pc-windows-msvc/release/stalwart.exe stage/bin/
+          Invoke-WebRequest $env:WINSW_URL -OutFile stage/service/StalwartService.exe
+          Invoke-WebRequest $env:VCREDIST_URL -OutFile stage/redist/vc_redist.x64.exe
+          Copy-Item -Recurse pkg/windows/scripts stage/scripts
+          Copy-Item pkg/windows/app/app.ico stage/app.ico
+          Copy-Item -Recurse src/LICENSES stage/LICENSES
+          Copy-Item src/LICENSES/AGPL-3.0-only.txt stage/LICENSE.txt
+          Get-ChildItem -Recurse stage | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc /Qp "/DAppVersion=${{ steps.tag.outputs.version }}" "/DStageDir=$PWD\stage" "/DOutDir=$PWD\dist" pkg/windows/installer/StalwartSetup.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash dist/StalwartSetup.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  StalwartSetup.exe" } | Set-Content dist/StalwartSetup.exe.sha256
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StalwartSetup-${{ steps.tag.outputs.tag }}
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: inputs.publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          REL="win-${{ steps.tag.outputs.tag }}"
+          gh release delete "$REL" -R "${{ github.repository }}" -y --cleanup-tag 2>/dev/null || true
+          gh release create "$REL" dist/StalwartSetup.exe dist/StalwartSetup.exe.sha256 \
+            -R "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "Stalwart ${{ steps.tag.outputs.tag }} for Windows" \
+            --notes "Unofficial Windows installer built from the official Stalwart ${{ steps.tag.outputs.tag }} source (https://github.com/stalwartlabs/stalwart/releases/tag/${{ steps.tag.outputs.tag }}). Includes the Stalwart Control tray app. The installer is not code-signed, so Windows SmartScreen may warn: choose More info, then Run anyway."

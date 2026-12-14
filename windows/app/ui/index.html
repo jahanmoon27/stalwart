@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stalwart Control</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="logo-mark.svg" alt="">
+      <div>
+        <h1><span>Stalwart</span> Control</h1>
+        <small id="version">Mail server for Windows</small>
+      </div>
+    </div>
+    <span id="status" class="pill">Checking…</span>
+    <div class="spacer"></div>
+    <button class="btn primary" data-open="admin" id="adminBtn">Open mail admin</button>
+  </header>
+
+  <main>
+    <!-- First-time setup: shown while Stalwart is in bootstrap mode -->
+    <section class="card setup" id="setup" hidden>
+      <h2>Finish first-time setup</h2>
+      <p class="sub">Stalwart created a temporary admin account. Use it once to run the setup wizard.</p>
+      <pre id="bootstrap"></pre>
+      <div class="row">
+        <button class="btn small" id="copyBootstrap">Copy</button>
+        <button class="btn small primary" data-open="admin">Open setup wizard</button>
+      </div>
+      <ol>
+        <li>Sign in as <b>admin</b> with the temporary password above.</li>
+        <li>On the <b>Storage</b> screen, use this data directory: <code id="dbDir"></code> <button class="btn ghost small" id="copyDb">Copy</button></li>
+        <li>On the <b>Logging</b> screen, choose <b>Console</b>.</li>
+        <li>Save the new admin password from the last screen. It is shown only once.</li>
+      </ol>
+    </section>
+
+    <div class="grid">
+      <!-- Usage -->
+      <section class="card span-2">
+        <h2>Usage</h2>
+        <p class="sub">Live numbers for the mail server. Updated every 2 seconds only while this window is open.</p>
+        <div class="metrics">
+          <div class="metric"><label>CPU</label><strong id="cpu">–</strong></div>
+          <div class="metric"><label>RAM</label><strong id="ram">–</strong></div>
+          <div class="metric"><label>Uptime</label><strong id="uptime">–</strong></div>
+          <div class="metric"><label>Mail data</label><strong id="dataSize">–</strong></div>
+          <div class="metric"><label>Backups</label><strong id="backupSize">–</strong></div>
+        </div>
+        <canvas class="chart" id="chart"></canvas>
+        <div class="legend">
+          <span><i style="background:var(--primary)"></i>CPU %</span>
+          <span><i style="background:var(--info)"></i>RAM (MB, scaled)</span>
+          <span>Last 2 minutes</span>
+        </div>
+      </section>
+
+      <!-- Server -->
+      <section class="card">
+        <h2>Server</h2>
+        <p class="sub">Turn the mail server on or off and choose how it runs.</p>
+        <div class="toggle">
+          <div class="text"><b>Server on</b><span>Send and receive mail right now.</span></div>
+          <label class="switch"><input type="checkbox" data-set="server" id="t-server"><span></span></label>
+        </div>
+        <div class="toggle">
+          <div class="text"><b>Run in background</b><span>On: keeps running when this app is closed. Off: runs only while Stalwart Control is open.</span></div>
+          <label class="switch"><input type="checkbox" data-set="runInBackground"><span></span></label>
+        </div>
+        <div class="toggle">
+          <div class="text"><b>Start with Windows</b><span>Start the server automatically when the laptop boots.</span></div>
+          <label class="switch"><input type="checkbox" data-set="startWithWindows"><span></span></label>
+        </div>
+        <div class="toggle">
+          <div class="text"><b>Show tray icon at startup</b><span>Put the Stalwart icon next to the clock after you sign in.</span></div>
+          <label class="switch"><input type="checkbox" data-set="showTray"><span></span></label>
+        </div>
+        <div class="toggle">
+          <div class="text"><b>Efficient mode</b><span>Lower CPU priority and trimmed memory, so your other apps come first.</span></div>
+          <label class="switch"><input type="checkbox" data-set="efficient"><span></span></label>
+        </div>
+      </section>
+
+      <!-- Laptop -->
+      <section class="card">
+        <h2>Laptop</h2>
+        <p class="sub">Keep the laptop ready to receive mail.</p>
+        <div class="toggle">
+          <div class="text"><b>Keep laptop awake</b><span>When plugged in: never sleep, even with the lid closed.</span></div>
+          <label class="switch"><input type="checkbox" data-set="keepAwake"><span></span></label>
+        </div>
+        <div class="toggle">
+          <div class="text"><b>Warn when on battery</b><span>Show a notification if the laptop is unplugged while the server runs.</span></div>
+          <label class="switch"><input type="checkbox" data-set="batteryNotify"><span></span></label>
+        </div>
+        <div class="note ok" id="power">Plugged in</div>
+      </section>
+
+      <!-- Backup -->
+      <section class="card">
+        <h2>Backup</h2>
+        <p class="sub">The server pauses for a few seconds during each backup so nothing is lost.</p>
+        <div class="field">
+          <label>Automatic backup</label>
+          <div class="seg" id="schedule">
+            <button data-v="off">Off</button>
+            <button data-v="twice-daily">Twice a day</button>
+            <button data-v="daily">Daily</button>
+            <button data-v="weekly">Weekly</button>
+            <button data-v="monthly">Monthly</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="keep">Keep the newest</label>
+          <div class="row"><input type="number" id="keep" min="1" max="365" style="width:90px"><span class="sub" style="margin:0">backups (older ones are deleted)</span></div>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="backupNow">Backup now</button>
+          <button class="btn" id="restoreFile">Restore from file…</button>
+        </div>
+        <ul class="list" id="backups"></ul>
+      </section>
+
+      <!-- Folders -->
+      <section class="card">
+        <h2>Folders</h2>
+        <p class="sub">Where your mail and backups are stored on this laptop.</p>
+        <div class="field"><label>Mail data (mail, accounts, settings)</label></div>
+        <div class="path"><code id="dataDir"></code></div>
+        <div class="row" style="margin-bottom:14px">
+          <button class="btn small" data-open="data">Open</button>
+          <button class="btn small" data-change="data">Move…</button>
+          <button class="btn small ghost" data-open="logs">Logs</button>
+        </div>
+        <div class="field"><label>Backups</label></div>
+        <div class="path"><code id="backupDir"></code></div>
+        <div class="row">
+          <button class="btn small" data-open="backup">Open</button>
+          <button class="btn small" data-change="backup">Change…</button>
+        </div>
+      </section>
+
+      <!-- Local address -->
+      <section class="card">
+        <h2>Local address</h2>
+        <p class="sub">The address you type in your browser on this laptop to manage mail. Other computers can't open it.</p>
+        <div class="field">
+          <label>Address</label>
+          <div class="seg" id="localHost">
+            <button data-v="mail.local">mail.local</button>
+            <button data-v="mail.localhost">mail.localhost</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="port">Admin port</label>
+          <input type="number" id="port" min="1" max="65535" style="width:110px">
+        </div>
+        <div class="path"><code id="adminUrl"></code></div>
+        <p class="sub" style="margin:0">Domains, mailboxes and mail settings are all managed at this address.</p>
+      </section>
+
+      <!-- Dynamic DNS -->
+      <section class="card">
+        <h2>Dynamic DNS (Dynu)</h2>
+        <p class="sub">Your home IP changes. This keeps your Dynu hostname pointing at this laptop.</p>
+        <div class="toggle">
+          <div class="text"><b>Update automatically</b><span>Checks your public IP every 5 minutes.</span></div>
+          <label class="switch"><input type="checkbox" data-set="ddnsEnabled"><span></span></label>
+        </div>
+        <div class="field"><label for="ddnsHost">Hostname</label><input type="text" id="ddnsHost" placeholder="yourname.dynu.net" spellcheck="false"></div>
+        <div class="field"><label for="ddnsUser">Dynu username</label><input type="text" id="ddnsUser" spellcheck="false"></div>
+        <div class="field"><label for="ddnsPass">Dynu password</label><input type="password" id="ddnsPass" placeholder="Saved in Windows Credential Manager"></div>
+        <div class="row">
+          <button class="btn primary" id="ddnsSave">Save &amp; update now</button>
+        </div>
+        <div class="note info" id="ddnsStatus" hidden></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toasts"></div>
+  <script src="app.js"></script>
+</body>
+</html>
